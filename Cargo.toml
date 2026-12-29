@@ -5,6 +5,7 @@ edition="2024"
 
 [dependencies]
 base64="0.22"
+brotli-decompressor="5"
 futures-util={version="0.3",default-features=false,features=["std"]}
 jarvis-plugin-sdk={path="../../YaJarvis/jarvis/plugin-sdk",features=["process"]}
 tokio={version="1",features=["macros","rt","net","time"]}
@@ -14,6 +15,8 @@ chrono="0.4"
 quick-xml="0.39"
 url="2"
 wreq={version="0.16.5",default-features=false,features=["tokio-rt","webpki-roots","stream"]}
+
+[dev-dependencies]
 wreq-util={version="0.2.1",default-features=false,features=["emulation"]}
 
 [profile.release]

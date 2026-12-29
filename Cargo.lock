@@ -854,6 +854,7 @@ name = "native-search"
 version = "1.7.3"
 dependencies = [
  "base64",
+ "brotli-decompressor",
  "chrono",
  "futures-util",
  "jarvis-plugin-sdk",

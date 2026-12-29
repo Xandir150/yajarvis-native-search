@@ -17,6 +17,9 @@ cp "$repo/zig-cxx" "$tools/zig-cxx"
 chmod +x "$tools/zig-cc" "$tools/zig-cxx"
 export CC_aarch64_unknown_linux_musl="$tools/zig-cc"
 export CXX_aarch64_unknown_linux_musl="$tools/zig-cxx"
+# Use BoringSSL's small-footprint implementation on the speaker.
+export CFLAGS_aarch64_unknown_linux_musl="${CFLAGS_aarch64_unknown_linux_musl:-} -DOPENSSL_SMALL"
+export CXXFLAGS_aarch64_unknown_linux_musl="${CXXFLAGS_aarch64_unknown_linux_musl:-} -DOPENSSL_SMALL"
 ar_bin=${AR_aarch64_unknown_linux_musl:-/usr/bin/ar}
 ranlib_bin=${RANLIB:-/usr/bin/ranlib}
 export AR="$ar_bin"
@@ -52,4 +55,4 @@ libcxx=$(find_arm64_lib libc++.a)
 libcxxabi=$(find_arm64_lib libc++abi.a)
 ln -sfn "$libcxx" "$cxx_libs/libstdc++.a"
 ln -sfn "$libcxxabi" "$cxx_libs/libc++abi.a"
-export RUSTFLAGS="-L native=$cxx_libs -C link-arg=-lc++abi"
+export RUSTFLAGS="-L native=$cxx_libs -C link-arg=-lc++abi -C link-arg=--icf=safe"

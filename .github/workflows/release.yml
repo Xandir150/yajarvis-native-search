@@ -15,8 +15,20 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: github/yajarvis-native-search
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: github/yajarvis-native-search
+      - uses: actions/checkout@v4
+        with:
+          repository: an2arch/YaJarvis
+          ref: e07a6c2e624bd7d67612d26fe8131f1c25290725
+          path: YaJarvis
+          sparse-checkout: jarvis
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-musl
@@ -24,7 +36,6 @@ jobs:
         with:
           version: 0.15.2
       - run: sudo apt-get update && sudo apt-get install -y musl-tools cmake libclang-dev perl
-      - run: ./build-release.sh
       - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}

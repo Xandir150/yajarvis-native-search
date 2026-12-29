@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::StreamExt;
 use jarvis_plugin_sdk::{Map, Plugin, Response, Value, json, process};
-use scraper::{ElementRef, Html, Selector};
+use scraper::{ElementRef, Html};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     net::IpAddr,
@@ -18,7 +18,9 @@ use wreq::{
     header::{HeaderMap, HeaderValue},
     redirect::Policy,
 };
-use wreq_util::Profile;
+
+mod browser;
+
 type Result<T> = std::result::Result<T, String>;
 const BRAVE_API_HOST: &str = "api.search.brave.com";
 struct Search {
@@ -47,9 +49,23 @@ struct Connection {
 fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-fn selector(s: &str) -> Selector {
-    Selector::parse(s).unwrap()
+
+// The provider layouts are fixed. Walk the HTML tree without linking a CSS parser.
+fn has_class(el: ElementRef<'_>, class: &str) -> bool {
+    el.value().classes().any(|name| name == class)
 }
+
+fn inside_id(el: ElementRef<'_>, id: &str) -> bool {
+    el.ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|parent| parent.value().id() == Some(id))
+}
+
+fn descendants(el: ElementRef<'_>) -> impl Iterator<Item = ElementRef<'_>> {
+    // descendent_elements includes the element itself.
+    el.descendent_elements().skip(1)
+}
+
 fn text(el: ElementRef) -> String {
     clean(&el.text().collect::<Vec<_>>().join(" "))
 }
@@ -272,7 +288,7 @@ impl Http {
             .pool_max_idle_per_host(1)
             .connect_timeout(Duration::from_secs(3));
         if browser {
-            client = client.emulation(Profile::Chrome146);
+            client = client.emulation(browser::chrome146());
         } else {
             client = client
                 .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
@@ -291,14 +307,13 @@ impl Http {
             created: Instant::now(),
         };
         let mut clients = self.clients.lock().unwrap();
-        if clients.len() >= 24 {
-            if let Some(oldest) = clients
+        if clients.len() >= 24
+            && let Some(oldest) = clients
                 .iter()
                 .min_by_key(|(_, entry)| entry.created)
                 .map(|(key, _)| key.clone())
-            {
-                clients.remove(&oldest);
-            }
+        {
+            clients.remove(&oldest);
         }
         clients.insert(key, connection.clone());
         Ok((connection, false))
@@ -410,10 +425,11 @@ impl Http {
 }
 fn article(body: &str) -> Result<String> {
     let doc = Html::parse_document(body);
-    let root = doc
-        .select(&selector("main, [role=main]"))
-        .next()
-        .unwrap_or(doc.root_element());
+    let root = doc.root_element();
+    let root = root
+        .descendent_elements()
+        .find(|el| el.value().name() == "main" || el.attr("role") == Some("main"))
+        .unwrap_or(root);
     let mut out = String::new();
     for node in root.descendants() {
         if let Some(t) = node.value().as_text() {
@@ -573,37 +589,63 @@ fn date_status(row: &Value, days: i64) -> &'static str {
 fn lite_results(body: &str) -> Vec<Value> {
     let doc = Html::parse_document(body);
     let base = Url::parse("https://lite.duckduckgo.com/").unwrap();
-    let snippet = selector(".result-snippet");
-    doc.select(&selector("a.result-link[href]")).take(15).filter_map(|link| {
+    doc.root_element().descendent_elements().filter(|el| {
+        el.value().name() == "a" && has_class(*el, "result-link") && el.attr("href").is_some()
+    }).take(15).filter_map(|link| {
         let url = result_link(base.join(link.attr("href")?).ok()?);
         let excerpt = link.ancestors().filter_map(ElementRef::wrap)
             .find(|el| el.value().name() == "tr")
             .and_then(|row| row.next_siblings().find_map(ElementRef::wrap))
-            .and_then(|row| row.select(&snippet).next())
+            .and_then(|row| descendants(row).find(|el| has_class(*el, "result-snippet")))
             .map(text).unwrap_or_default();
         Some(json!({"url":url,"title":clip(&text(link),180),"excerpt":clip(&excerpt,500),"engine":"duckduckgo"}))
     }).collect()
 }
 
+fn result_block(el: ElementRef<'_>, source: &str) -> bool {
+    match source {
+        "brave" => el.value().name() == "div" && has_class(el, "snippet"),
+        "bing" => {
+            el.value().name() == "li" && has_class(el, "b_algo") && inside_id(el, "b_results")
+        }
+        "bing news html" => el.value().name() == "div" && has_class(el, "newsitem"),
+        _ => has_class(el, "web-result") && !has_class(el, "result--ad") && inside_id(el, "links"),
+    }
+}
+
+fn result_anchor(el: ElementRef<'_>, source: &str) -> bool {
+    el.value().name() == "a"
+        && match source {
+            "brave" => el
+                .attr("href")
+                .is_some_and(|href| href.starts_with("https")),
+            "bing news html" => has_class(el, "title"),
+            _ => el
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|parent| parent.value().name() == "h2"),
+        }
+}
+
+fn result_snippet(el: ElementRef<'_>, source: &str) -> bool {
+    match source {
+        "brave" => has_class(el, "description") || has_class(el, "snippet-content"),
+        "bing" => el.value().name() == "p",
+        "bing news html" => has_class(el, "snippet"),
+        _ => has_class(el, "result__snippet"),
+    }
+}
+
 fn web(body: &str, source: &str) -> Vec<Value> {
     let doc = Html::parse_document(body);
-    let (container, anchor, snippet) = match source {
-        "brave" => (
-            "div.snippet",
-            "a[href^='https']",
-            ".description, .snippet-content",
-        ),
-        "bing" => ("#b_results li.b_algo", "h2 a", "p"),
-        "bing news html" => ("div.newsitem", "a.title", ".snippet"),
-        _ => (
-            "#links .web-result:not(.result--ad)",
-            "h2 a",
-            ".result__snippet",
-        ),
-    };
     let mut rows = vec![];
-    for block in doc.select(&selector(container)).take(15) {
-        let Some(a) = block.select(&selector(anchor)).next() else {
+    for block in doc
+        .root_element()
+        .descendent_elements()
+        .filter(|el| result_block(*el, source))
+        .take(15)
+    {
+        let Some(a) = descendants(block).find(|el| result_anchor(*el, source)) else {
             continue;
         };
         let Some(href) = a.attr("href") else { continue };
@@ -616,27 +658,23 @@ fn web(body: &str, source: &str) -> Vec<Value> {
             continue;
         };
         let link = result_link(u);
-        let title = block
-            .select(&selector(".title"))
-            .next()
+        let title = descendants(block)
+            .find(|el| has_class(*el, "title"))
             .map(text)
             .unwrap_or_else(|| text(a));
-        let desc = block
-            .select(&selector(snippet))
-            .next()
+        let desc = descendants(block)
+            .find(|el| result_snippet(*el, source))
             .map(text)
             .unwrap_or_default();
         if !title.is_empty() {
             let mut row = json!({"url":link,"title":clip(&title,180),"excerpt":clip(&desc,500),"engine":source});
-            if source == "bing news html" {
-                if let Some(date) = block
-                    .select(&selector("time[datetime]"))
-                    .next()
-                    .and_then(|el| el.attr("datetime"))
+            if source == "bing news html"
+                && let Some(date) = descendants(block)
+                    .filter(|el| el.value().name() == "time")
+                    .find_map(|el| el.attr("datetime"))
                     .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
-                {
-                    row["published"] = json!(date.to_rfc3339());
-                }
+            {
+                row["published"] = json!(date.to_rfc3339());
             }
             rows.push(row);
         }
@@ -2247,6 +2285,55 @@ fn retry_after() {
     assert_eq!(retry_delay(Some("broken")).as_secs(), 300);
     let date = (Utc::now() + chrono::Duration::seconds(60)).to_rfc2822();
     assert!((58..=60).contains(&retry_delay(Some(&date)).as_secs()));
+}
+
+#[test]
+fn extracts_the_main_article_in_document_order() {
+    let page = r#"<nav>Skip</nav><div role="main">First <aside>Ad</aside>article</div>
+        <main>Second article</main>"#;
+    assert_eq!(article(page).unwrap(), "First article ");
+    assert_eq!(article("<main>Main</main><p>Outside</p>").unwrap(), "Main ");
+}
+
+#[test]
+fn parses_provider_specific_html() {
+    for (source, body) in [
+        (
+            "brave",
+            r#"<div class="other snippet"><a href="/skip">Skip</a>
+            <a href="https://example.org/">Title</a><p class="snippet-content">Text</p>
+            <p class="description">Later</p></div>"#,
+        ),
+        (
+            "bing",
+            r#"<li class="b_algo">Skip</li><ol id="b_results">
+            <li class="b_algo"><a href="/skip">Skip</a><h2><span>
+            <a href="https://example.org/">Title</a></span></h2><p>Text</p></li></ol>"#,
+        ),
+        (
+            "duckduckgo",
+            r#"<div id="links"><div class="web-result result--ad">
+            <h2><a href="/skip">Ad</a></h2></div><div class="web-result">
+            <h2><a href="https://example.org/">Title</a></h2>
+            <div class="result__snippet">Text</div></div></div>"#,
+        ),
+        (
+            "bing news html",
+            r#"<div class="newsitem"><a href="/skip">Skip</a>
+            <a class="title" href="https://example.org/">Title</a>
+            <div class="snippet">Text</div><time datetime="2026-01-02T03:04:05Z"></time></div>"#,
+        ),
+    ] {
+        let rows = web(body, source);
+        assert_eq!(rows.len(), 1, "{source}");
+        let row = &rows[0];
+        assert_eq!(row["url"], "https://example.org/", "{source}");
+        assert_eq!(row["title"], "Title", "{source}");
+        assert_eq!(row["excerpt"], "Text", "{source}");
+        if source == "bing news html" {
+            assert_eq!(row["published"], "2026-01-02T03:04:05+00:00");
+        }
+    }
 }
 
 #[test]

@@ -54,9 +54,21 @@ subject: Python
 
 ## Разработка
 
+Для сборки под ARM64 нужны Linux x86_64 или aarch64, Rust с целью
+`aarch64-unknown-linux-musl`, Zig 0.15.2, `cmake`, `perl`, `libclang`, Python 3,
+`curl`, `xz` и `unzip`. Cargo ищет SDK в `../../YaJarvis/jarvis/plugin-sdk`.
+
 ```sh
-cargo test --locked --offline
-CARGO_NET_OFFLINE=true ./build.sh
+cargo test --locked
+./build.sh
 ```
 
-Для сборки нужны `cmake`, `perl` и `libclang`.
+`./build.sh` создаёт исполняемый файл `plugin` и архив `native-search.zip`.
+Для релиза используется тот же архив под именем `dist/jarvis-plugin-arm64.zip`.
+UPX сжимает сам исполняемый файл, поэтому плагин занимает меньше места и после установки.
+Исходный файл Cargo остаётся в `target/aarch64-unknown-linux-musl/release/native-search`.
+
+При первой сборке скрипт скачивает UPX 5.3.1 и проверяет SHA-256 перед распаковкой.
+Для сборки без сети заранее сохраните зависимости Cargo и [архив UPX](https://github.com/upx/upx/releases/tag/v5.3.1)
+для сборочного компьютера в `target/release-tools/` под исходным именем.
+Затем запустите `CARGO_NET_OFFLINE=true ./build.sh`.
