@@ -41,3 +41,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: ./scripts/release.sh "${{ inputs.tag || github.ref_name }}"
+
+  # Отдельная задача: сбой сборки под Android не задерживает пакет для Linux-станций.
+  android:
+    needs: release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: github/yajarvis-native-search
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: github/yajarvis-native-search
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/checkout@v4
+        with:
+          repository: an2arch/YaJarvis
+          ref: e07a6c2e624bd7d67612d26fe8131f1c25290725
+          path: YaJarvis
+          sparse-checkout: jarvis
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup target add aarch64-linux-android
+      - run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev perl
+      - name: Add the Android package to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in v*) ;; *) TAG=v$TAG ;; esac
+          gh release download "$TAG" --pattern jarvis-plugin-arm64.zip --dir release
+          sh scripts/android.sh release/jarvis-plugin-arm64.zip
+          gh release upload "$TAG" dist/jarvis-plugin-android-arm64.zip --clobber
