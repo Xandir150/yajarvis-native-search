@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "native-search"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "base64",
  "brotli-decompressor",
