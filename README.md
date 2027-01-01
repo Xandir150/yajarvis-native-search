@@ -81,10 +81,13 @@ UPX сжимает сам исполняемый файл, поэтому пла
 
 ## Станции на Android
 
-Для Яндекс Станции 1 на Android нужен отдельный пакет `jarvis-plugin-android-arm64.zip`: программа для Linux-станций на Android не подходит. Пакет собирается из готового `jarvis-plugin-arm64.zip`, нужен Android NDK r25 или новее:
+Для Яндекс Станции 1 на Android предназначен `jarvis-plugin-android-arm64.zip`. Нужна сборка ядра YaJarvis с поддержкой `android-arm64` из [YaJarvis #138](https://github.com/newfpv/YaJarvis/pull/138).
+
+Для локальной сборки укажите Android NDK r25 или новее в `ANDROID_NDK_HOME` и используйте Linux-архив из того же коммита:
 
 ```sh
-sh scripts/android.sh путь/к/jarvis-plugin-arm64.zip
+./build-release.sh
+./scripts/android.sh dist/jarvis-plugin-arm64.zip
 ```
 
-Релизный workflow добавляет этот пакет в релиз сам.
+При выпуске новой версии workflow публикует готовые ZIP с общим `SHA256SUMS`. Если Android-сборка завершится ошибкой, Linux-архив выйдет со своей контрольной суммой.
