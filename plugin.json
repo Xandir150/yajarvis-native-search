@@ -2,15 +2,24 @@
   "id": "native-search",
   "name": "Умный веб-поиск",
   "kind": "rust",
-  "version": "1.7.4",
+  "version": "1.7.14",
   "main": "plugin",
   "api": 1,
   "arch": "arm64",
   "min_core": "0.11.2",
   "category": "info",
   "icon": "search",
-  "description": "Помогает Джарвису искать в интернете, давать ссылки на источники и замечать расхождения в датах.",
+  "description": "Отправляет поисковые запросы включённым поисковикам и открывает публичные HTTPS-страницы. Если указан ключ Brave Search API, передаёт его только API Brave.",
+  "provides": ["tools"],
+  "permissions": ["tools", "network"],
   "settings": [
+    {
+      "key": "search_enabled",
+      "type": "bool",
+      "label": "Поиск через native_search",
+      "hint": "Выключает обычный поиск через этот плагин. Чтение страниц и поиск точных цитат остаются доступны. Изменение применяется после сохранения настроек.",
+      "default": true
+    },
     {
       "key": "depth",
       "type": "select",
